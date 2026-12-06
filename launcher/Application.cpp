@@ -99,6 +99,9 @@
 #include <QStringList>
 #include <QStringLiteral>
 #include <QStyleFactory>
+#include <QDialog>
+#include <QMainWindow>
+#include <QTimer>
 #include <QTranslator>
 #include <QWindow>
 
@@ -306,6 +309,10 @@ Application::Application(int& argc, char** argv) : QApplication(argc, argv)
     // Don't quit on hiding the last window
     this->setQuitOnLastWindowClosed(false);
     this->setQuitLockEnabled(false);
+
+    // UT MC Launcher: self-installed filter -> eventFilter() sees every event,
+    // used to maximize dialogs/secondary windows for the tablet layout.
+    installEventFilter(this);
 
     // Commandline parsing
     QCommandLineParser parser;
@@ -1316,6 +1323,35 @@ QString Application::updaterBinaryName()
     exe_name.prepend("bin/");
 #endif
     return exe_name;
+}
+
+bool Application::eventFilter(QObject* watched, QEvent* event)
+{
+    // UT MC Launcher: stretch every dialog and secondary window to full screen
+    // automatically. Small floating windows are unusable on a tablet, so as
+    // soon as one is shown we maximize it. Gated by TouchFullscreen (the same
+    // setting that fullscreens the main window); popups, menus and tooltips
+    // are untouched because they are not Dialog/Window typed QDialog/QMainWindow.
+    if (event->type() == QEvent::Show && watched->isWidgetType()) {
+        auto* widget = static_cast<QWidget*>(watched);
+        const Qt::WindowType winType = widget->windowType();
+        const bool maximizableWindow =
+            (winType == Qt::Dialog || winType == Qt::Window || winType == Qt::Sheet) &&
+            (qobject_cast<QDialog*>(widget) != nullptr || qobject_cast<QMainWindow*>(widget) != nullptr);
+        if (maximizableWindow && widget->objectName() != QLatin1String("MainWindow") &&
+            !widget->property("utAutoMaximized").toBool() && !widget->testAttribute(Qt::WA_DontShowOnScreen)) {
+            widget->setProperty("utAutoMaximized", true);
+            if (settings()->get("TouchFullscreen").toBool()) {
+                QTimer::singleShot(0, widget, [widget]() {
+                    // 'widget' is the timer context, so it is alive here; skip
+                    // if the dialog was closed again within the same iteration.
+                    if (widget->isVisible())
+                        widget->showMaximized();
+                });
+            }
+        }
+    }
+    return QApplication::eventFilter(watched, event);
 }
 
 bool Application::event(QEvent* event)

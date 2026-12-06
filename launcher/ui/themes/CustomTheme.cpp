@@ -34,11 +34,57 @@
  *      limitations under the License.
  */
 #include "CustomTheme.h"
+#include <QDir>
+#include <QRegularExpression>
 #include <FileSystem.h>
 #include <Json.h>
 #include "ThemeManager.h"
 
 const char* themeFile = "theme.json";
+
+// UT MC Launcher: Qt resolves relative url() paths in stylesheets against the
+// process working directory, not against the .qss file's location. Rewrite any
+// relative url() in the sheet to an absolute path so theme assets (background
+// images, icons) load no matter where the launcher was started from.
+static QString resolveStyleSheetUrls(const QString& sheet, const QString& baseDir)
+{
+    static const QRegularExpression urlRe(QStringLiteral(R"xx(url\(\s*([^)]*?)\s*\))xx"),
+                                          QRegularExpression::CaseInsensitiveOption);
+    static const QStringList keepPrefixes = { QStringLiteral("http:"),  QStringLiteral("https:"),
+                                              QStringLiteral("file:"), QStringLiteral("qrc:"),
+                                              QStringLiteral("theme:"), QStringLiteral("data:") };
+    QString out;
+    out.reserve(sheet.size() + 64);
+    qsizetype last = 0;
+    auto it = urlRe.globalMatch(sheet);
+    while (it.hasNext()) {
+        const auto match = it.next();
+        out += sheet.mid(last, match.capturedStart() - last);
+        last = match.capturedEnd();
+        QString ref = match.captured(1).trimmed();
+        bool quoted = (ref.startsWith(u'"') && ref.endsWith(u'"') && ref.size() >= 2) ||
+                      (ref.startsWith(u'\'') && ref.endsWith(u'\'') && ref.size() >= 2);
+        if (quoted)
+            ref = ref.mid(1, ref.size() - 2);
+        bool keep = ref.isEmpty() || ref.startsWith(u'/') || ref.startsWith(u':');
+        if (!keep) {
+            for (const auto& prefix : keepPrefixes) {
+                if (ref.startsWith(prefix, Qt::CaseInsensitive)) {
+                    keep = true;
+                    break;
+                }
+            }
+        }
+        if (keep) {
+            out += match.captured(0);
+            continue;
+        }
+        const QString abs = QDir(baseDir).absoluteFilePath(ref);
+        out += QStringLiteral("url(%1)").arg(quoted ? QStringLiteral("\"%1\"").arg(abs) : abs);
+    }
+    out += sheet.mid(last);
+    return out;
+}
 
 /// @param baseTheme Base Theme
 /// @param fileInfo FileInfo object for file to load
@@ -83,7 +129,7 @@ CustomTheme::CustomTheme(ITheme* baseTheme, QFileInfo& fileInfo, bool isManifest
         if (info.isFile()) {
             try {
                 // TODO: validate qss?
-                m_styleSheet = QString::fromUtf8(FS::read(qssFilePath));
+                m_styleSheet = resolveStyleSheetUrls(QString::fromUtf8(FS::read(qssFilePath)), info.absolutePath());
             } catch (const Exception& e) {
                 themeWarningLog() << "Couldn't load qss:" << e.cause() << "from" << qssFilePath;
                 return;
@@ -109,7 +155,7 @@ CustomTheme::CustomTheme(ITheme* baseTheme, QFileInfo& fileInfo, bool isManifest
         m_palette = baseTheme->colorScheme();
         try {
             // TODO: validate qss?
-            m_styleSheet = QString::fromUtf8(FS::read(path));
+            m_styleSheet = resolveStyleSheetUrls(QString::fromUtf8(FS::read(path)), fileInfo.absolutePath());
         } catch (const Exception& e) {
             themeWarningLog() << "Couldn't load qss:" << e.cause() << "from" << path;
             m_styleSheet = baseTheme->appStyleSheet();

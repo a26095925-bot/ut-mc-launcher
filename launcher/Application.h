@@ -118,6 +118,9 @@ class Application : public QApplication {
 
     bool event(QEvent* event) override;
 
+    // UT MC Launcher: maximizes dialogs/secondary windows on show (tablet UX)
+    bool eventFilter(QObject* watched, QEvent* event) override;
+
     SettingsObject* settings() const { return m_settings.get(); }
 
     qint64 timeSinceStart() const { return m_startTime.msecsTo(QDateTime::currentDateTime()); }
