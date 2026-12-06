@@ -48,12 +48,19 @@ on:
         description: Type of build (Debug or Release)
         type: string
         default: Debug
+      full-matrix:
+        description: Build all platforms (default: Linux-aarch64 only)
+        type: boolean
+        default: false
 
 permissions: {}
 
 jobs:
   build:
     name: Build (${{ matrix.artifact-name }})
+    # UT MC Launcher: default to the aarch64 Linux build only - the tablet
+    # target. Pass full-matrix=true (or open a PR) to build everything.
+    if: ${{ (github.event_name == 'workflow_dispatch' && inputs.full-matrix) || matrix.artifact-name == 'Linux-aarch64' }}
 
     environment: ${{ inputs.environment || '' }}
 
