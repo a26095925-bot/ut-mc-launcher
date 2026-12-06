@@ -184,6 +184,7 @@ jobs:
           grep -n 'target_link_libraries(maliitplatforminputcontextplugin' maliit-framework/CMakeLists.txt
           cmake -S maliit-framework -B maliit-framework/build \
             -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
             -Dwith-qt6=ON \
             -Denable-qt-inputcontext=ON \
             -Denable-glib=OFF \
