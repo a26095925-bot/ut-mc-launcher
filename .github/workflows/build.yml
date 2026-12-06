@@ -168,6 +168,10 @@ jobs:
           # QT_IM_MODULE=maliit for every app; without this plugin the request
           # fails and the on-screen keyboard never appears.
           git clone --depth 1 --branch qt6-support https://github.com/maliit/framework.git maliit-framework
+          # Qt >= 6.10: this redundant declaration trips "static assertion failed:
+          # Meta Types must be fully defined" in qmetatype.h. Qt 6 auto-registers
+          # QList<T> once T itself is declared, so the line can simply go.
+          sed -i '/Q_DECLARE_METATYPE(QList<Maliit::PreeditTextFormat>)/d' maliit-framework/common/maliit/namespace.h
           cmake -S maliit-framework -B maliit-framework/build \
             -DCMAKE_BUILD_TYPE=Release \
             -Dwith-qt6=ON \
