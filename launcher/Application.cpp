@@ -101,6 +101,7 @@
 #include <QStyleFactory>
 #include <QDialog>
 #include <QMainWindow>
+#include <QMessageBox>
 #include <QTimer>
 #include <QTranslator>
 #include <QWindow>
@@ -1327,26 +1328,28 @@ QString Application::updaterBinaryName()
 
 bool Application::eventFilter(QObject* watched, QEvent* event)
 {
-    // UT MC Launcher: stretch every dialog and secondary window to full screen
-    // automatically. Small floating windows are unusable on a tablet, so as
-    // soon as one is shown we maximize it. Gated by TouchFullscreen (the same
-    // setting that fullscreens the main window); popups, menus and tooltips
-    // are untouched because they are not Dialog/Window typed QDialog/QMainWindow.
+    // UT MC Launcher: full-screen for big windows (settings, instance editor,
+    // wizards, forms), normal size for simple messages and download progress.
+    // showFullScreen() is used instead of showMaximized() because on
+    // Ubuntu Touch the compositor sizes fullscreen surfaces correctly, while
+    // Qt's computed maximize geometry can end up partially off-screen.
     if (event->type() == QEvent::Show && watched->isWidgetType()) {
         auto* widget = static_cast<QWidget*>(watched);
         const Qt::WindowType winType = widget->windowType();
-        const bool maximizableWindow =
+        const bool windowish =
             (winType == Qt::Dialog || winType == Qt::Window || winType == Qt::Sheet) &&
             (qobject_cast<QDialog*>(widget) != nullptr || qobject_cast<QMainWindow*>(widget) != nullptr);
-        if (maximizableWindow && widget->objectName() != QLatin1String("MainWindow") &&
+        if (windowish && widget->objectName() != QLatin1String("MainWindow") &&
             !widget->property("utAutoMaximized").toBool() && !widget->testAttribute(Qt::WA_DontShowOnScreen)) {
             widget->setProperty("utAutoMaximized", true);
-            if (settings()->get("TouchFullscreen").toBool()) {
+            const bool keepNormalSize = qobject_cast<QMessageBox*>(widget) != nullptr ||
+                                        qobject_cast<ProgressDialog*>(widget) != nullptr;
+            if (!keepNormalSize && settings()->get("TouchFullscreen").toBool()) {
                 QTimer::singleShot(0, widget, [widget]() {
                     // 'widget' is the timer context, so it is alive here; skip
                     // if the dialog was closed again within the same iteration.
                     if (widget->isVisible())
-                        widget->showMaximized();
+                        widget->showFullScreen();
                 });
             }
         }
