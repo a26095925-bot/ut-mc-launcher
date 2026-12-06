@@ -51,6 +51,7 @@
 #include "ui/InstanceWindow.h"
 #include "ui/MainWindow.h"
 #include "ui/ToolTipFilter.h"
+#include "ui/UTQuickSettings.h"
 #include "ui/ViewLogWindow.h"
 
 #include "ui/dialogs/ProgressDialog.h"
@@ -87,22 +88,33 @@
 #include <mutex>
 
 #include <QAccessible>
+#include <QAbstractScrollArea>
+#include <QAbstractSlider>
+#include <QComboBox>
 #include <QCommandLineParser>
 #include <QDebug>
 #include <QDir>
 #include <QFileInfo>
 #include <QFileOpenEvent>
+#include <QGuiApplication>
 #include <QIcon>
 #include <QLibraryInfo>
 #include <QList>
+#include <QListView>
+#include <QMouseEvent>
 #include <QNetworkAccessManager>
+#include <QPlainTextEdit>
+#include <QScroller>
+#include <QScreen>
 #include <QStringList>
 #include <QStringLiteral>
 #include <QStyleFactory>
 #include <QDialog>
 #include <QMainWindow>
 #include <QMessageBox>
+#include <QTextEdit>
 #include <QTimer>
+#include <QTouchEvent>
 #include <QTranslator>
 #include <QWindow>
 
@@ -1326,6 +1338,37 @@ QString Application::updaterBinaryName()
     return exe_name;
 }
 
+namespace {
+// UT MC Launcher helpers for the app-wide touch eventFilter.
+
+/* Viewport of a scrollable area that should get kinetic touch scrolling.
+ * Text editors are excluded: grabbing scroll there breaks cursor placement
+ * and text selection. Read-only text browsers are kept (browsing help/logs). */
+bool utIsScrollableViewport(QWidget* w)
+{
+    auto* area = qobject_cast<QAbstractScrollArea*>(w->parentWidget());
+    if (!area)
+        return false;
+    if (area->viewport() != w)
+        return false;
+    if (qobject_cast<QTextEdit*>(area) || qobject_cast<QPlainTextEdit*>(area))
+        return false;
+    // Icon grids (instance view) keep plain drag: touch scrolling there would
+    // eat the rubber-band selection gesture.
+    if (auto* lv = qobject_cast<QListView*>(area); lv && lv->viewMode() == QListView::IconMode)
+        return false;
+    return true;
+}
+
+/* The private popup container of a QComboBox (identified by class name to
+ * avoid pulling in private headers). */
+bool utIsComboBoxPopupWindow(QWidget* w)
+{
+    return w->metaObject() != nullptr && w->metaObject()->className() != nullptr &&
+           qstrcmp(w->metaObject()->className(), "QComboBoxPrivateContainer") == 0;
+}
+}  // namespace
+
 bool Application::eventFilter(QObject* watched, QEvent* event)
 {
     // UT MC Launcher: full-screen for big windows (settings, instance editor,
@@ -1333,24 +1376,97 @@ bool Application::eventFilter(QObject* watched, QEvent* event)
     // showFullScreen() is used instead of showMaximized() because on
     // Ubuntu Touch the compositor sizes fullscreen surfaces correctly, while
     // Qt's computed maximize geometry can end up partially off-screen.
-    if (event->type() == QEvent::Show && watched->isWidgetType()) {
+    const QEvent::Type type = event->type();
+    if (watched->isWidgetType()) {
         auto* widget = static_cast<QWidget*>(watched);
-        const Qt::WindowType winType = widget->windowType();
-        const bool windowish =
-            (winType == Qt::Dialog || winType == Qt::Window || winType == Qt::Sheet) &&
-            (qobject_cast<QDialog*>(widget) != nullptr || qobject_cast<QMainWindow*>(widget) != nullptr);
-        if (windowish && widget->objectName() != QLatin1String("MainWindow") &&
-            !widget->property("utAutoMaximized").toBool() && !widget->testAttribute(Qt::WA_DontShowOnScreen)) {
-            widget->setProperty("utAutoMaximized", true);
-            const bool keepNormalSize = qobject_cast<QMessageBox*>(widget) != nullptr ||
-                                        qobject_cast<ProgressDialog*>(widget) != nullptr;
-            if (!keepNormalSize && settings()->get("TouchFullscreen").toBool()) {
-                QTimer::singleShot(0, widget, [widget]() {
-                    // 'widget' is the timer context, so it is alive here; skip
-                    // if the dialog was closed again within the same iteration.
-                    if (widget->isVisible())
-                        widget->showFullScreen();
-                });
+
+        if (type == QEvent::Show) {
+            const Qt::WindowType winType = widget->windowType();
+            const bool windowish =
+                (winType == Qt::Dialog || winType == Qt::Window || winType == Qt::Sheet) &&
+                (qobject_cast<QDialog*>(widget) != nullptr || qobject_cast<QMainWindow*>(widget) != nullptr);
+            if (windowish && widget->objectName() != QLatin1String("MainWindow") &&
+                !widget->property("utAutoMaximized").toBool() && !widget->testAttribute(Qt::WA_DontShowOnScreen)) {
+                widget->setProperty("utAutoMaximized", true);
+                const bool keepNormalSize = qobject_cast<QMessageBox*>(widget) != nullptr ||
+                                            qobject_cast<ProgressDialog*>(widget) != nullptr;
+                if (!keepNormalSize && settings()->get("TouchFullscreen").toBool()) {
+                    QTimer::singleShot(0, widget, [widget]() {
+                        // 'widget' is the timer context, so it is alive here; skip
+                        // if the dialog was closed again within the same iteration.
+                        if (widget->isVisible())
+                            widget->showFullScreen();
+                    });
+                }
+            }
+            // Kinetic touch scrolling for every scrollable view, applied once.
+            else if (widget->property("utScrollerGrabbed").toBool() == false &&
+                     utIsScrollableViewport(widget)) {
+                widget->setProperty("utScrollerGrabbed", true);
+                QScroller::grabGesture(widget, QScroller::TouchGesture);
+                QScroller::grabGesture(widget, QScroller::LeftMouseButtonGesture);
+            }
+            // Combo popups: remember when one opens so the release of the very
+            // tap that opened it can be swallowed (otherwise the popup closes
+            // instantly and selection is impossible with a finger).
+            else if (utIsComboBoxPopupWindow(widget)) {
+                m_comboPopupWindow = widget;
+                m_comboPopupShownAt = QDateTime::currentMSecsSinceEpoch();
+            }
+        }
+        // Swallow the first release right after a combo popup opened.
+        else if (type == QEvent::MouseButtonRelease && m_comboPopupWindow) {
+            auto* win = widget->window();
+            if (win == m_comboPopupWindow &&
+                QDateTime::currentMSecsSinceEpoch() - m_comboPopupShownAt < 350) {
+                m_comboPopupShownAt = 0;
+                return true;
+            }
+            if (QDateTime::currentMSecsSinceEpoch() - m_comboPopupShownAt >= 350)
+                m_comboPopupWindow.clear();
+        }
+        // Swipe up from the very bottom edge opens the quick settings panel.
+        else if (type == QEvent::TouchBegin || type == QEvent::MouseButtonPress) {
+            QPoint pos;
+            if (type == QEvent::TouchBegin) {
+                auto* te = static_cast<QTouchEvent*>(event);
+                pos = te->points().isEmpty() ? QPoint() : te->points().first().globalPosition().toPoint();
+            } else {
+                pos = static_cast<QMouseEvent*>(event)->globalPosition().toPoint();
+            }
+            auto* screen = QGuiApplication::screenAt(pos);
+            if (!screen)
+                screen = QGuiApplication::primaryScreen();
+            if (screen) {
+                const int bottomBand = screen->geometry().bottom() - 24;
+                if (pos.y() >= bottomBand) {
+                    m_edgeGestureActive = true;
+                    m_edgeGestureStartPos = pos;
+                    m_edgeGestureStartTime = QDateTime::currentMSecsSinceEpoch();
+                }
+            }
+        } else if (m_edgeGestureActive &&
+                   (type == QEvent::TouchUpdate || type == QEvent::TouchEnd || type == QEvent::MouseMove ||
+                    type == QEvent::MouseButtonRelease)) {
+            QPoint pos;
+            bool finished = (type == QEvent::TouchEnd || type == QEvent::MouseButtonRelease);
+            if (type == QEvent::TouchUpdate || type == QEvent::TouchEnd) {
+                auto* te = static_cast<QTouchEvent*>(event);
+                if (te->points().isEmpty())
+                    return QApplication::eventFilter(watched, event);
+                pos = te->points().first().globalPosition().toPoint();
+            } else {
+                pos = static_cast<QMouseEvent*>(event)->globalPosition().toPoint();
+            }
+            if (finished) {
+                m_edgeGestureActive = false;
+                const bool swipeUp = (m_edgeGestureStartPos.y() - pos.y()) > 80 &&
+                                     qAbs(pos.x() - m_edgeGestureStartPos.x()) < qAbs(m_edgeGestureStartPos.y() - pos.y());
+                if (swipeUp && QDateTime::currentMSecsSinceEpoch() - m_edgeGestureStartTime < 900) {
+                    if (!m_quickSettings)
+                        m_quickSettings = new UTQuickSettings();
+                    m_quickSettings->toggle();
+                }
             }
         }
     }

@@ -819,6 +819,10 @@ SET(LAUNCHER_SOURCES
     HardwareInfo.cpp
     HardwareInfo.h
 
+    # UT MC Launcher: touch UX
+    ui/UTQuickSettings.h
+    ui/UTQuickSettings.cpp
+
     # console utils
     console/Console.h
 

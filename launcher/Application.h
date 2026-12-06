@@ -45,6 +45,7 @@
 #include <QFlag>
 #include <QIcon>
 #include <QMutex>
+#include <QPointer>
 #include <QUrl>
 
 #include "QObjectPtr.h"
@@ -78,6 +79,8 @@ class IconTheme;
 class BaseInstance;
 
 class LogModel;
+
+class UTQuickSettings;
 
 struct MinecraftTarget;
 class MinecraftAccount;
@@ -194,6 +197,8 @@ class Application : public QApplication {
 
     InstanceWindow* showInstanceWindow(BaseInstance* instance, QString page = QString());
     MainWindow* showMainWindow(bool minimized = false);
+    /* UT MC Launcher: access the main window without showing it (quick settings). */
+    MainWindow* mainWindow() const { return m_mainWindow; }
     ViewLogWindow* showLogWindow();
 
     void updateIsRunning(bool running);
@@ -254,6 +259,14 @@ class Application : public QApplication {
 
    private:
     QDateTime m_startTime;
+
+    /* UT MC Launcher: touch helpers (swipe scrolling, quick settings). */
+    UTQuickSettings* m_quickSettings = nullptr;
+    QPointer<QWidget> m_comboPopupWindow;
+    qint64 m_comboPopupShownAt = 0;
+    QPoint m_edgeGestureStartPos;
+    qint64 m_edgeGestureStartTime = 0;
+    bool m_edgeGestureActive = false;
 
     std::unique_ptr<QNetworkAccessManager> m_network;
 
