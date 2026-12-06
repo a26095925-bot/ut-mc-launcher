@@ -807,6 +807,8 @@ Application::Application(int& argc, char** argv) : QApplication(argc, argv)
         m_settings->registerSetting("TheCat", false);
         m_settings->registerSetting("CatOpacity", 100);
         m_settings->registerSetting("CatFit", "fit");
+        // UT MC Launcher: open the main window fullscreen on touch devices
+        m_settings->registerSetting("TouchFullscreen", true);
 
         m_settings->registerSetting("StatusBarVisible", true);
 
@@ -1690,6 +1692,8 @@ MainWindow* Application::showMainWindow(bool minimized)
 
         if (minimized) {
             m_mainWindow->showMinimized();
+        } else if (APPLICATION->settings()->get("TouchFullscreen").toBool()) {
+            m_mainWindow->showFullScreen();
         } else {
             m_mainWindow->show();
         }

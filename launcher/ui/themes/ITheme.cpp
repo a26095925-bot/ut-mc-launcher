@@ -43,7 +43,11 @@
 void ITheme::apply(bool)
 {
     APPLICATION->setStyleSheet(QString());
-    QApplication::setStyle(new HintOverrideProxyStyle(QStyleFactory::create(qtTheme())));
+    // UT MC Launcher: custom QSS themes have an empty qtTheme(); QStyleFactory::create("")
+    // returns nullptr, which breaks the proxy style and silently drops the stylesheet.
+    // Fall back to Fusion so the QSS actually renders.
+    const QString styleKey = qtTheme().isEmpty() ? QStringLiteral("Fusion") : qtTheme();
+    QApplication::setStyle(new HintOverrideProxyStyle(QStyleFactory::create(styleKey)));
     QApplication::setPalette(colorScheme());
     APPLICATION->setStyleSheet(appStyleSheet());
     QDir::setSearchPaths("theme", searchPaths());
