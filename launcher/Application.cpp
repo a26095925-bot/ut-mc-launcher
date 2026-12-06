@@ -1392,10 +1392,36 @@ bool Application::eventFilter(QObject* watched, QEvent* event)
                                             qobject_cast<ProgressDialog*>(widget) != nullptr;
                 if (!keepNormalSize && settings()->get("TouchFullscreen").toBool()) {
                     QTimer::singleShot(0, widget, [widget]() {
-                        // 'widget' is the timer context, so it is alive here; skip
-                        // if the dialog was closed again within the same iteration.
-                        if (widget->isVisible())
+                        if (!widget->isVisible())
+                            return;
+                        // UT MC Launcher: host big dialogs as full-window pages
+                        // inside their parent main/instance window instead of
+                        // separate top-level windows. The Lomiri compositor
+                        // sizes secondary windows incorrectly (half off-screen),
+                        // while the parent window is always correct; one window
+                        // replacing another also keeps the OSK working, since
+                        // the click app stays on its native (Wayland) platform.
+                        QWidget* host = widget->parentWidget() ? widget->parentWidget()->window() : nullptr;
+                        auto* hostMain = qobject_cast<QMainWindow*>(host);
+                        if (!hostMain) {
                             widget->showFullScreen();
+                            return;
+                        }
+                        widget->setParent(hostMain, Qt::Widget);
+                        widget->setGeometry(hostMain->rect());
+                        widget->show();
+                        widget->raise();
+                    });
+                }
+            }
+            // Re-shown dialogs already hosted inside a main window: refit them
+            // to the host's current geometry.
+            else if (windowish && widget->property("utAutoMaximized").toBool() && widget->parentWidget()) {
+                auto* hostMain = qobject_cast<QMainWindow*>(widget->parentWidget());
+                if (hostMain) {
+                    QTimer::singleShot(0, widget, [widget, hostMain]() {
+                        if (widget->isVisible() && widget->parentWidget() == hostMain)
+                            widget->setGeometry(hostMain->rect());
                     });
                 }
             }
