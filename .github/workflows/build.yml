@@ -172,6 +172,13 @@ jobs:
           # Meta Types must be fully defined" in qmetatype.h. Qt 6 auto-registers
           # QList<T> once T itself is declared, so the line can simply go.
           sed -i '/Q_DECLARE_METATYPE(QList<Maliit::PreeditTextFormat>)/d' maliit-framework/common/maliit/namespace.h
+          # Upstream CMake bug: "include_directories(PRIVATE ...)" treats the
+          # PRIVATE keyword as a directory and Qt6Gui_PRIVATE_INCLUDE_DIRS stays
+          # empty, so neither moc nor the compiler can find the Qt private
+          # headers (moc fails: Parse error at "IID"). Linking Qt6::GuiPrivate
+          # injects the private include dirs into both properly.
+          sed -i 's/target_link_libraries(maliitplatforminputcontextplugin maliit-connection Qt::Quick)/target_link_libraries(maliitplatforminputcontextplugin maliit-connection Qt::Quick Qt6::GuiPrivate)/' maliit-framework/CMakeLists.txt
+          grep -n 'target_link_libraries(maliitplatforminputcontextplugin' maliit-framework/CMakeLists.txt
           cmake -S maliit-framework -B maliit-framework/build \
             -DCMAKE_BUILD_TYPE=Release \
             -Dwith-qt6=ON \
