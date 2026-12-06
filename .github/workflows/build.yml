@@ -159,6 +159,34 @@ jobs:
       #  run: |
       #    ctest --preset "$CMAKE_PRESET" --build-config "$BUILD_TYPE"
 
+      - name: Build maliit input context plugin (Linux)
+        if: ${{ runner.os == 'Linux' }}
+        run: |
+          set -eux
+          # UT MC Launcher: bundle the maliit Qt6 platform input context so the
+          # bundled Qt can talk to maliit-server. Ubuntu Touch/Lomiri sets
+          # QT_IM_MODULE=maliit for every app; without this plugin the request
+          # fails and the on-screen keyboard never appears.
+          git clone --depth 1 --branch qt6-support https://github.com/maliit/framework.git maliit-framework
+          cmake -S maliit-framework -B maliit-framework/build \
+            -DCMAKE_BUILD_TYPE=Release \
+            -Dwith-qt6=ON \
+            -Denable-qt-inputcontext=ON \
+            -Denable-glib=OFF \
+            -Denable-xcb=OFF \
+            -Denable-wayland=OFF \
+            -Denable-docs=OFF \
+            -Denable-tests=OFF \
+            -Denable-examples=OFF \
+            -Denable-hwkeyboard=OFF \
+            -Denable-dbus-activation=OFF \
+            -DCMAKE_PREFIX_PATH="${QT_ROOT_DIR:-$(dirname "$(dirname "$(command -v qmake6)")")}"
+          cmake --build maliit-framework/build -j"$(nproc)" --target maliitplatforminputcontextplugin
+          QT_PLUGINS_DIR="${QT_ROOT_DIR%/}/plugins"
+          test -d "$QT_PLUGINS_DIR/platforminputcontexts"
+          find maliit-framework/build -name 'libmaliitplatforminputcontextplugin*.so' -exec cp -v {} "$QT_PLUGINS_DIR/platforminputcontexts/" \;
+          ls -la "$QT_PLUGINS_DIR/platforminputcontexts/"
+
       ##
       # PACKAGE
       ##
